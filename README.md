@@ -58,6 +58,12 @@ You can also download our docker image and apply the environment variables to yo
 |`SERVER_NAME`        | `game server name; the official client sends this exact value plus newline before the first world-login packet` |
 |`SERVER_PORT`        | `game server game port`              |
 |`VOCATIONS`          | `game vocation list csv (a,b,c)`     |
+|`LOGIN_FREE_PREMIUM` | `true/false: show accounts without paid time as free premium in the character list; unset follows freePremium in the config.lua of SERVER_PATH. Paid time comes from accounts.lastday` |
+|`SERVER_PVP_TYPE`    | `world PvP type in the world list: a worldType name (retro-pvp, pvp, no-pvp, pvp-enforced, retro-pvp-enforced, expert-pvp) or a code 0-4; unset reads worldType from the config.lua of SERVER_PATH, else open PvP` |
+|`SERVER_PATH`        | `game server folder; logins read its config.lua each time (serverName, worldType, freePremium) and keep the last good copy if a later read fails` |
+
+**Rate limits**  
+`/`, `/login` and `/login.php` give each IP two buckets, both sized by `RATE_LIMITER_RATE` and `RATE_LIMITER_BURST`: one for logins and one shared by the client's public requests (`cacheinfo`, `news`, `newsviewed`, `eventschedule`, `boostedcreature`), so the client's start-up requests never use up the login quota. Malformed or unknown requests count as logins. The JSON body is limited to 16 KiB and read once.
 
 **Failed logins**  
 10 failed logins in 15 minutes for one account (or unknown login) from one source lock that pair for the rest of the 15 minutes (`TOO_MANY_LOGIN_ATTEMPTS`, code 4). The source is the client IP, or its /64 for IPv6, so someone guessing a password locks only themselves; the owner still logs in from their own address. A successful login clears its pair.

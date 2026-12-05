@@ -39,6 +39,12 @@ const sessionPersistenceTimeout = 3 * time.Second
 const maxLoginFailures = 10
 const loginFailureWindow = 15 * time.Minute
 
+// Bounds the hashing one login can ask for when many accounts share an email: every check costs one argon2id run.
+const maxCandidatesPerLogin = 8
+
+// Emails are not unique, so every account the login names is a candidate, an exact email match first.
+const selectCredentialsStatement = "SELECT id, type, premdays, lastday, password FROM accounts WHERE email = ? OR name = ? ORDER BY email = ? DESC, id"
+
 var loginFailures = limiter.NewFailureLimiter(maxLoginFailures, loginFailureWindow)
 
 var ErrAccountSessionStorageUnavailable = errors.New("account session persistence unavailable")
@@ -52,7 +58,12 @@ func (acc *Account) Authenticate(ctx context.Context, db *sql.DB, ip string) err
 		)
 	}
 
-	rows, err := db.QueryContext(ctx, "SELECT id, type, premdays, lastday, password FROM accounts WHERE email = ? OR name = ?", acc.Email, acc.Email)
+	// A blank login would name every account without an email; the database ignores trailing spaces.
+	if strings.TrimSpace(acc.Email) == "" {
+		return sql.ErrNoRows
+	}
+
+	rows, err := db.QueryContext(ctx, selectCredentialsStatement, acc.Email, acc.Email, acc.Email)
 	if err != nil {
 		return err
 	}
@@ -92,6 +103,9 @@ func (acc *Account) Authenticate(ctx context.Context, db *sql.DB, ip string) err
 		return sql.ErrNoRows
 	}
 
+	if len(candidates) > maxCandidatesPerLogin {
+		candidates = candidates[:maxCandidatesPerLogin]
+	}
 	for _, row := range candidates {
 		switch password.Verify(acc.Password, row.hash) {
 		case password.Match:
@@ -151,10 +165,13 @@ func upgradePasswordHash(db *sql.DB, id uint32, legacyHash, plain string) {
 	}
 }
 
-func (acc *Account) GetGrpcSession(sessionKey string) *login_proto_messages.Session {
+// The premium state comes from `lastday`, the moment the paid time ends, as in the game server and the website;
+// `premdays` is a cache nothing refreshes when the time runs out.
+func (acc *Account) GetGrpcSession(sessionKey string, freePremium bool) *login_proto_messages.Session {
+	isPremium, premiumUntil := acc.PremiumStatus(time.Now(), freePremium)
 	return &login_proto_messages.Session{
-		IsPremium:    acc.PremDays > 0,
-		PremiumUntil: acc.GetPremiumTime(),
+		IsPremium:    isPremium,
+		PremiumUntil: premiumUntil,
 		SessionKey:   sessionKey,
 		LastLogin:    acc.LastLogin,
 	}
@@ -224,11 +241,25 @@ func (acc *Account) CreateSession(ctx context.Context, db *sql.DB) (string, erro
 	return sessionKey, nil
 }
 
-func (acc *Account) GetPremiumTime() uint64 {
-	if acc.PremDays > 0 {
-		return uint64(time.Now().Unix()) + uint64(acc.PremDays*secondsInADay)
+// The client turns premiumuntil into whole days, floor((premiumuntil - now) / 86400), and treats exactly 65535 days as
+// "free premium". The extra half day keeps that count while the client clock is within half a day of the server's.
+const freePremiumDays = 65535
+const freePremiumSeconds = freePremiumDays*secondsInADay + secondsInADay/2
+
+// With less than a day of paid time left the client would count 0 days and show a free account on the last paid day.
+const minimumPaidSeconds = secondsInADay + secondsInADay/2
+
+func (acc *Account) PremiumStatus(now time.Time, freePremium bool) (bool, uint64) {
+	if remaining := int64(acc.LastDay) - now.Unix(); remaining > 0 {
+		if remaining < minimumPaidSeconds {
+			return true, uint64(now.Unix()) + minimumPaidSeconds
+		}
+		return true, uint64(acc.LastDay)
 	}
-	return 0
+	if freePremium {
+		return true, uint64(now.Unix()) + freePremiumSeconds
+	}
+	return false, 0
 }
 
 func LoadAccount(ctx context.Context, email string, password string, ip string, DB *sql.DB) (*Account, error) {

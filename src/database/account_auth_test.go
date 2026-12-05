@@ -21,7 +21,7 @@ import (
 const (
 	godSHA1       = "21298df8a3277357ee55b01df9530b535cf08ec1"
 	testArgon2id  = "$argon2id$v=19$m=19456,t=2,p=1$TTNWdy9DOVcwVk5ISTFOTg$YEpzDGgMg4xBoYHgC58SVkZP+svlUAq8+sp3yXoCFcY"
-	selectAccount = "SELECT id, type, premdays, lastday, password FROM accounts WHERE email = ? OR name = ?"
+	selectAccount = selectCredentialsStatement
 	upgradeHash   = "UPDATE accounts SET password = ? WHERE id = ? AND password = ?"
 	testIP        = "203.0.113.7"
 	otherIP       = "198.51.100.2"
@@ -39,7 +39,7 @@ func accountRows() *sqlmock.Rows {
 }
 
 func expectAccountQuery(mock sqlmock.Sqlmock, login string) *sqlmock.ExpectedQuery {
-	return mock.ExpectQuery(regexp.QuoteMeta(selectAccount)).WithArgs(login, login)
+	return mock.ExpectQuery(regexp.QuoteMeta(selectAccount)).WithArgs(login, login, login)
 }
 
 func newMockDB(t *testing.T) (*sql.DB, sqlmock.Sqlmock) {

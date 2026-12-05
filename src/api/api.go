@@ -43,6 +43,7 @@ func Initialize(gConfigs configs.GlobalConfigs, db *sql.DB) *Api {
 		Visitors: make(map[string]*limiter.Visitor),
 		Mu:       &sync.RWMutex{},
 	}
+	ipLimiter.KeyForRequest = loginRateLimitKey(ipLimiter)
 
 	ipLimiter.Init()
 
@@ -98,16 +99,7 @@ func Initialize(gConfigs configs.GlobalConfigs, db *sql.DB) *Api {
 }
 
 func (_api *Api) Run(gConfigs configs.GlobalConfigs) error {
-	srv := &http.Server{
-		Addr:              gConfigs.LoginServerConfigs.Http.Format(),
-		Handler:           _api.Router,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      15 * time.Second,
-		IdleTimeout:       60 * time.Second,
-		MaxHeaderBytes:    16 << 10,
-	}
-	err := srv.ListenAndServe()
+	err := _api.httpServer(gConfigs.LoginServerConfigs.Http.Format()).ListenAndServe()
 
 	/* Make sure we free the reverse proxy connection */
 	if _api.GrpcConnection != nil {
@@ -133,12 +125,15 @@ func trustedProxies() []string {
 	return proxies
 }
 
-func limitBody(n int64) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if c.Request.Body != nil {
-			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, n)
-		}
-		c.Next()
+func (_api *Api) httpServer(address string) *http.Server {
+	return &http.Server{
+		Addr:              address,
+		Handler:           _api.Router,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
 	}
 }
 
@@ -147,9 +142,8 @@ func (_api *Api) GetName() string {
 }
 
 func (_api *Api) initializeRoutes() {
-	login := []gin.HandlerFunc{limitBody(maxLoginBodyBytes), _api.login}
-	_api.Router.POST("/", login...)
-	_api.Router.POST("/login", login...)
-	_api.Router.POST("/login.php", login...)
+	_api.Router.POST("/", _api.login)
+	_api.Router.POST("/login", _api.login)
+	_api.Router.POST("/login.php", _api.login)
 	_api.Router.POST("/crash-report", _api.crashReport)
 }

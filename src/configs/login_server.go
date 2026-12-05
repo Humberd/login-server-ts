@@ -3,6 +3,8 @@ package configs
 import (
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
 
 	"github.com/sirupsen/logrus"
 	"golang.org/x/time/rate"
@@ -12,6 +14,7 @@ const EnvLoginIpKey = "LOGIN_IP"
 const EnvLoginHttpPortKey = "LOGIN_HTTP_PORT"
 const EnvLoginGrpcPortKey = "LOGIN_GRPC_PORT"
 const EnvLoginGrpcIpKey = "LOGIN_GRPC_IP"
+const EnvLoginFreePremiumKey = "LOGIN_FREE_PREMIUM"
 
 const EnvRateLimiterBurstKey = "RATE_LIMITER_BURST"
 const EnvRateLimiterRateKey = "RATE_LIMITER_RATE"
@@ -55,6 +58,21 @@ func GetLoginServerConfigs() LoginServerConfigs {
 		Grpc:        getGrpcLoginConfigs(),
 		RateLimiter: GetRateLimiterConfigs(),
 	}
+}
+
+// GetLoginFreePremium reports whether accounts without paid time show as free premium in the character list.
+// LOGIN_FREE_PREMIUM wins when it holds a boolean; otherwise freePremium of the game server's config.lua under
+// SERVER_PATH decides, so the character list follows what the game server grants.
+func GetLoginFreePremium() bool {
+	if enabled, err := strconv.ParseBool(strings.TrimSpace(GetEnvStr(EnvLoginFreePremiumKey, ""))); err == nil {
+		return enabled
+	}
+	serverPath := strings.TrimSpace(GetEnvStr(EnvServerPathKey, ""))
+	if serverPath == "" {
+		return false
+	}
+	manager, err := loadServerConfig(serverPath)
+	return err == nil && manager.GetBool("freePremium")
 }
 
 func (httpLoginConfigs *HttpLoginConfigs) Format() string {

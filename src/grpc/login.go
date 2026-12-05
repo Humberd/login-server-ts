@@ -53,7 +53,7 @@ func (ls *GrpcServer) Login(ctx context.Context, in *login_proto_messages.LoginR
 			Characters: characters,
 			Worlds:     models.BuildWorldsMessage(configs.GetGameServerConfigs()),
 		},
-		Session: acc.GetGrpcSession(sessionKey),
+		Session: acc.GetGrpcSession(sessionKey, configs.GetLoginFreePremium()),
 	}
 
 	logger.WithFields(logrus.Fields{

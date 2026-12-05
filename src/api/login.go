@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/opentibiabr/login-server/src/api/limiter"
 	"github.com/opentibiabr/login-server/src/api/models"
 	"github.com/opentibiabr/login-server/src/database"
 	grpc_login_server "github.com/opentibiabr/login-server/src/grpc"
@@ -19,12 +19,62 @@ import (
 const temporaryErrorCode = 2
 const temporaryErrorMessage = "Internal error. Please try again later or contact customer support if the problem persists."
 
+const loginRequestContextKey = "login-server.request"
+
+type boundLoginRequest struct {
+	payload models.RequestPayload
+	err     error
+}
+
+// The rate limiter reads the body first to pick the bucket, so the handler reuses that read.
+func bindLoginRequest(c *gin.Context) *boundLoginRequest {
+	if request, exists := c.Get(loginRequestContextKey); exists {
+		return request.(*boundLoginRequest)
+	}
+
+	request := &boundLoginRequest{}
+	if c.Request.Body != nil {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxLoginBodyBytes)
+	}
+	request.err = c.ShouldBindJSON(&request.payload)
+	c.Set(loginRequestContextKey, request)
+	return request
+}
+
+// The client's bootstrap requests get a bucket of their own so they never eat into the login quota.
+func loginRateLimitKey(ipLimiter *limiter.IPRateLimiter) func(*gin.Context, string) (string, bool) {
+	return func(c *gin.Context, ip string) (string, bool) {
+		if c.Request.Method != http.MethodPost {
+			return ip, true
+		}
+		switch c.FullPath() {
+		case "/", "/login", "/login.php":
+		default:
+			return ip, true
+		}
+
+		publicKey := "public:" + ip
+		if !ipLimiter.CanAllowAny(ip, publicKey) {
+			return ip, false
+		}
+		request := bindLoginRequest(c)
+		if request.err == nil {
+			switch request.payload.Type {
+			case "cacheinfo", "news", "newsviewed", "eventschedule", "boostedcreature":
+				return publicKey, true
+			}
+		}
+		return ip, true
+	}
+}
+
 func (_api *Api) login(c *gin.Context) {
-	var payload models.RequestPayload
-	if err := c.ShouldBindJSON(&payload); err != nil {
+	request := bindLoginRequest(c)
+	if request.err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
 		return
 	}
+	payload := request.payload
 
 	switch payload.Type {
 	case "cacheinfo", "news", "newsviewed":
@@ -66,9 +116,6 @@ func (_api *Api) login(c *gin.Context) {
 
 		response := buildPayloadFromMessage(res, payload)
 		response.Session.SessionKey = buildSessionKey(response.Session.SessionKey, _api.authTypeIsPassword(), payload.Email, payload.Password)
-		if _api.freePremium() {
-			applyFreePremium(&response.Session, time.Now())
-		}
 		c.JSON(http.StatusOK, response)
 	default:
 		writePublicError(c, serviceerrors.LoginService(
@@ -84,18 +131,6 @@ func (api *Api) authTypeIsPassword() bool {
 		return false
 	}
 	return api.LuaConfigManager.GetString("authType") == "password"
-}
-
-func (api *Api) freePremium() bool {
-	return api != nil && api.LuaConfigManager.GetBool("freePremium")
-}
-
-// The client takes the character list's premium status from premiumuntil alone, so it has to lie in the future.
-func applyFreePremium(session *models.Session, now time.Time) {
-	session.IsPremium = true
-	if minimum := uint64(now.Unix()) + 24*60*60; session.PremiumUntil < minimum {
-		session.PremiumUntil = minimum
-	}
 }
 
 func buildSessionKey(defaultSessionKey string, authTypeIsPassword bool, email, password string) string {

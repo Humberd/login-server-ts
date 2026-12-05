@@ -2,6 +2,7 @@ package configs
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/sirupsen/logrus"
@@ -294,6 +295,34 @@ func TestGrpcLoginConfigs_Format(t *testing.T) {
 				Config: tt.fields.Config,
 			}
 			assert.Equal(t, tt.want, grpcLoginConfigs.Format())
+		})
+	}
+}
+
+func TestGetLoginFreePremium(t *testing.T) {
+	serverPath := t.TempDir()
+	if err := os.WriteFile(filepath.Join(serverPath, "config.lua"), []byte("serverName = \"Test\"\nfreePremium = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name       string
+		value      string
+		serverPath string
+		want       bool
+	}{
+		{name: "unset and no server path means off"},
+		{name: "true", value: "true", want: true},
+		{name: "one", value: "1", want: true},
+		{name: "true with spaces and capitals", value: " True ", want: true},
+		{name: "not a boolean means off", value: "yes please"},
+		{name: "unset follows the game server config", serverPath: serverPath, want: true},
+		{name: "false wins over the game server config", value: "false", serverPath: serverPath},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(EnvLoginFreePremiumKey, tt.value)
+			t.Setenv(EnvServerPathKey, tt.serverPath)
+			assert.Equal(t, tt.want, GetLoginFreePremium())
 		})
 	}
 }
