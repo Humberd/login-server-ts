@@ -25,3 +25,18 @@ func TestLoadPlayersReturnsStableCharacterID(t *testing.T) {
 	}
 	assert.Nil(t, mock.ExpectationsWereMet())
 }
+
+func TestLoadPlayersSkipsCharactersMarkedForDeletion(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	assert.Nil(t, err)
+	defer db.Close()
+
+	columns := []string{"id", "name", "level", "sex", "vocation", "looktype", "lookhead", "lookbody", "looklegs", "lookfeet", "lookaddons", "lastlogin"}
+	mock.ExpectQuery(`(?s)SELECT id, name, level, sex, vocation, .* from players where account_id = "7" AND deletion = 0$`).
+		WillReturnRows(sqlmock.NewRows(columns))
+
+	players, err := LoadPlayers(db, &Account{ID: 7})
+	assert.Nil(t, err)
+	assert.Empty(t, players)
+	assert.Nil(t, mock.ExpectationsWereMet())
+}
