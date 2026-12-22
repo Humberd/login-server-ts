@@ -27,7 +27,6 @@ type Api struct {
 	GrpcConnection *grpc.ClientConn
 	server.ServerInterface
 	BoostedCreatureID uint32
-	BoostedBossID     uint32
 	ServerPath        string
 	CorePath          string
 	LuaConfigManager  *configs.LuaConfigManager

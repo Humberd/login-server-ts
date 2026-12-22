@@ -25,7 +25,7 @@ func AdminHint(name string) string {
 	case "EVENT_SCHEDULE_UNAVAILABLE":
 		return "Check SERVER_PATH/coreDirectory and ensure the event schedule JSON file exists and is valid."
 	case "BOOSTED_DATA_UNAVAILABLE":
-		return "Check whether boosted_creature and boosted_boss tables exist and contain one raceid row each."
+		return "Check whether the boosted_creature table exists and contains one raceid row."
 	case "UNSUPPORTED_REQUEST_TYPE":
 		return "The client sent a login request type not handled by this login-server version; check client/server compatibility."
 	default:
