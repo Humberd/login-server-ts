@@ -1,7 +1,8 @@
 ---
-# Builds docker/Dockerfile and pushes it to the prod-infra registry, where
-# apps/ots-dungeons runs it as the login server. Manual, like canary-ts's: deploying
-# is a separate step (npm run deploy:ots-dungeons in prod-infra) either way.
+# Builds the login server or the game gateway and pushes it to the prod-infra registry,
+# for apps/ots-dungeons. Manual, like canary-ts's: deploying is a separate step (npm run
+# deploy:ots-dungeons in prod-infra) either way. One image at a time: a new gateway
+# disconnects everybody who plays in the browser.
 #
 # Repository secrets: REGISTRY_USER, REGISTRY_PASSWORD (prod-infra vault,
 # infra.registry.*).
@@ -9,6 +10,12 @@ name: Deploy to prod-infra
 
 on:
   workflow_dispatch:
+    inputs:
+      image:
+        description: What to build and push
+        type: choice
+        options: [login-server, game-gateway]
+        default: login-server
 
 concurrency:
   group: deploy-prod
@@ -19,7 +26,7 @@ permissions:
 
 env:
   REGISTRY: registry.node01.serversky.pl
-  IMAGE_NAME: ots-dungeons-login-server
+  IMAGE_NAME: ots-dungeons-${{ inputs.image }}
 
 jobs:
   build-and-push:
@@ -49,7 +56,7 @@ jobs:
         uses: docker/build-push-action@bcafcacb16a39f128d818304e6c9c0c18556b85f # v7
         with:
           context: .
-          file: docker/Dockerfile
+          file: ${{ inputs.image == 'game-gateway' && 'docker/gateway.Dockerfile' || 'docker/Dockerfile' }}
           push: true
           tags: |
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
