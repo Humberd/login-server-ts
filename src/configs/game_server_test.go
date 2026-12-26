@@ -171,10 +171,8 @@ func TestGetServerVocations(t *testing.T) {
 			"Elder Druid",
 			"Royal Paladin",
 			"Elite Knight",
-			"Sorcerer Dawnport",
-			"Druid Dawnport",
-			"Paladin Dawnport",
-			"Knight Dawnport",
+			"Monk",
+			"Exalted Monk",
 		},
 	}, {
 		name: "Uses env voc",
