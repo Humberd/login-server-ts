@@ -41,6 +41,13 @@ func TestConfigFromEnvReportsEveryProblem(t *testing.T) {
 	}
 }
 
+func TestConfigFromEnvBackendPort(t *testing.T) {
+	for _, backend := range []string{"canary:game", "canary:0", "canary:70000", ":7180"} {
+		_, err := ConfigFromEnv(env(map[string]string{EnvBackend: backend, EnvAllowedOrigins: "https://example.com"}))
+		assert.ErrorContains(t, err, EnvBackend, backend)
+	}
+}
+
 func TestConfigFromEnvNeedsBackendAndOrigins(t *testing.T) {
 	_, err := ConfigFromEnv(env(nil))
 	assert.ErrorContains(t, err, EnvBackend)

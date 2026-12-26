@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"log/slog"
 	"math/rand/v2"
@@ -367,9 +368,13 @@ func TestServerThatShutsDownWhileThePlayerSendsIsANormalEnd(t *testing.T) {
 func TestBrowserCloseReachesTheServerWithTheLastBytes(t *testing.T) {
 	received := make(chan string, 1)
 	h := start(t, gameServer(t, func(p player) {
-		_, _ = p.Write([]byte("never read by the browser"))
 		data, err := io.ReadAll(p)
 		assert.NoError(t, err)
+		for range 3 {
+			_, err = p.Write([]byte("never read by the browser"))
+			assert.NoError(t, err, "the server may finish what it is saying")
+			time.Sleep(50 * time.Millisecond)
+		}
 		received <- string(data)
 	}), nil)
 	browser := h.connect()
@@ -407,6 +412,24 @@ func TestBrokenServerConnection(t *testing.T) {
 	assert.Equal(t, websocket.StatusInternalError, closeError(t, browser).Code)
 }
 
+// While the player sends, the kernel reports the broken connection to the write and not to the read.
+func TestBrokenServerConnectionWhileThePlayerSends(t *testing.T) {
+	h := start(t, gameServer(t, func(p player) {
+		_, _ = io.ReadFull(p, make([]byte, 400))
+		_ = p.SetLinger(0)
+	}), nil)
+	for range 30 {
+		browser := h.connect()
+		var sending sync.WaitGroup
+		sending.Go(func() {
+			for browser.Write(context.Background(), websocket.MessageBinary, []byte("walk")) == nil {
+			}
+		})
+		assert.Equal(t, websocket.StatusInternalError, closeError(t, browser).Code)
+		sending.Wait()
+	}
+}
+
 func TestServerNotReachable(t *testing.T) {
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -428,9 +451,21 @@ func TestTextFrameIsRefused(t *testing.T) {
 	assert.Equal(t, websocket.StatusUnsupportedData, closeError(t, browser).Code)
 }
 
+// receiving limits how much the kernel takes for a browser that does not read.
+func receiving(buffer int) *http.Transport {
+	return &http.Transport{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+		connection, err := (&net.Dialer{}).DialContext(ctx, network, address)
+		if err == nil {
+			err = connection.(*net.TCPConn).SetReadBuffer(buffer)
+		}
+		return connection, err
+	}}
+}
+
 func TestSlowBrowserHoldsTheServerBackInsteadOfFillingMemory(t *testing.T) {
 	var sent atomic.Int64
 	h := start(t, gameServer(t, func(p player) {
+		_ = p.SetWriteBuffer(64 << 10)
 		chunk := make([]byte, 64<<10)
 		for {
 			n, err := p.Write(chunk)
@@ -441,13 +476,7 @@ func TestSlowBrowserHoldsTheServerBackInsteadOfFillingMemory(t *testing.T) {
 		}
 	}), func(config *Config) { config.Timing.BrowserWrite = 3 * time.Second })
 
-	transport := &http.Transport{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-		connection, err := (&net.Dialer{}).DialContext(ctx, network, address)
-		if err == nil {
-			err = connection.(*net.TCPConn).SetReadBuffer(64 << 10)
-		}
-		return connection, err
-	}}
+	transport := receiving(64 << 10)
 	defer transport.CloseIdleConnections()
 	var before, after runtime.MemStats
 	runtime.GC()
@@ -461,17 +490,55 @@ func TestSlowBrowserHoldsTheServerBackInsteadOfFillingMemory(t *testing.T) {
 	runtime.GC()
 	runtime.ReadMemStats(&after)
 	assert.Equal(t, stuckAt, sent.Load(), "the game server may not send on while the browser reads nothing")
-	assert.Less(t, stuckAt, int64(8<<20))
+	assert.Less(t, stuckAt, int64(1<<20))
 	assert.Less(t, int64(after.HeapAlloc)-int64(before.HeapAlloc), int64(1<<20))
 
 	h.eventually(h.metric(`game_gateway_closed_total{reason="browser_too_slow"} 1`), "given up")
 	h.eventually(h.metric("game_gateway_connections_open 0"), "released")
 }
 
+// A stall longer than the 5 s that the library gives a ping or a close, over sizes that leave the socket buffer
+// anywhere between empty and full.
+func TestBrowserThatStallsGetsEverythingAndTheClose(t *testing.T) {
+	const step = 32 << 10
+	h := start(t, gameServer(t, func(p player) {
+		size := int(p.header[19]) * step
+		for sent := 0; sent < size; sent += 4 << 10 {
+			_, _ = p.Write(make([]byte, 4<<10))
+			time.Sleep(5 * time.Millisecond)
+		}
+		_ = p.CloseWrite()
+		_, _ = io.Copy(io.Discard, p)
+	}), func(config *Config) { config.Timing.Ping = 300 * time.Millisecond })
+
+	transport := receiving(256 << 10)
+	defer transport.CloseIdleConnections()
+	var browsers sync.WaitGroup
+	for i := 1; i <= 40; i++ {
+		browser, _, err := h.dial(func(options *websocket.DialOptions) {
+			options.HTTPClient = &http.Client{Transport: transport}
+			options.HTTPHeader.Set("X-Forwarded-For", fmt.Sprintf("203.0.113.%d", i))
+		})
+		require.NoError(t, err)
+		browsers.Go(func() {
+			for browser.Write(context.Background(), websocket.MessageBinary, []byte("walk")) == nil {
+				time.Sleep(200 * time.Millisecond)
+			}
+		})
+		browsers.Go(func() {
+			time.Sleep(9 * time.Second)
+			got, err := readAll(t, browser)
+			assert.Equal(t, websocket.StatusNormalClosure, websocket.CloseStatus(err), "size %d: %v", i*step, err)
+			assert.Equal(t, i*step, len(got))
+		})
+	}
+	browsers.Wait()
+}
+
 func TestStalledServerIsGivenUp(t *testing.T) {
 	release := make(chan struct{})
 	h := start(t, gameServer(t, func(player) { <-release }), func(config *Config) {
-		config.Timing.BackendWrite = 300 * time.Millisecond
+		config.Timing.BackendWrite = 2 * time.Second
 		config.Timing.BackendLinger = 100 * time.Millisecond
 	})
 	defer close(release)
@@ -483,6 +550,8 @@ func TestStalledServerIsGivenUp(t *testing.T) {
 		for browser.Write(context.Background(), websocket.MessageBinary, chunk) == nil {
 		}
 	})
+	time.Sleep(time.Second)
+	assert.Less(t, h.gateway.metrics.bytesUp.Load(), int64(1<<20), "a stalled game server may not fill memory")
 	assert.Equal(t, websocket.StatusInternalError, closeError(t, browser).Code)
 }
 
@@ -547,8 +616,9 @@ func TestAddressTheGameServerCannotKeep(t *testing.T) {
 }
 
 func TestShutdownTellsBrowsers(t *testing.T) {
-	ended := make(chan struct{}, 3)
+	playing, ended := make(chan struct{}, 3), make(chan struct{}, 3)
 	h := start(t, gameServer(t, func(p player) {
+		playing <- struct{}{}
 		_, _ = io.Copy(io.Discard, p)
 		ended <- struct{}{}
 	}), nil)
@@ -561,7 +631,9 @@ func TestShutdownTellsBrowsers(t *testing.T) {
 			codes <- websocket.CloseStatus(err)
 		})
 	}
-	h.eventually(h.metric("game_gateway_connections_open 3"), "open")
+	for range 3 {
+		<-playing
+	}
 
 	started := time.Now()
 	h.stop()
@@ -600,6 +672,12 @@ func TestInternalPort(t *testing.T) {
 		h.gateway.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
 		assert.Equal(t, http.StatusNotFound, recorder.Code, path)
 	}
+}
+
+func TestServerErrorsAreStructuredLogLines(t *testing.T) {
+	h := start(t, gameServer(t, echo), nil)
+	h.gateway.httpServer(http.NotFoundHandler()).ErrorLog.Print("http: panic\nstack")
+	assert.Contains(t, h.log.String(), `level=WARN msg="http: panic\nstack"`)
 }
 
 func TestLogNamesTheConnectionButNeverItsBytes(t *testing.T) {

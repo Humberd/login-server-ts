@@ -93,7 +93,8 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 		Timing: DefaultTiming(),
 	}
 
-	if host, port, err := net.SplitHostPort(config.Backend); err != nil || host == "" || port == "" {
+	host, port, err := net.SplitHostPort(config.Backend)
+	if number, portErr := strconv.ParseUint(port, 10, 16); err != nil || portErr != nil || host == "" || number == 0 {
 		problems = append(problems, fmt.Errorf("%s must be host:port of the game server, got %q", EnvBackend, config.Backend))
 	}
 

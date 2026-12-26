@@ -2,7 +2,7 @@ FROM golang:1.26-alpine AS builder
 
 WORKDIR /src
 COPY go.mod go.sum ./
-RUN go mod download github.com/coder/websocket golang.org/x/time
+RUN go mod download github.com/coder/websocket golang.org/x/sys golang.org/x/time
 COPY cmd/game-gateway ./cmd/game-gateway
 COPY src/gateway ./src/gateway
 

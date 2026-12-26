@@ -8,16 +8,19 @@ import (
 	"net/netip"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/coder/websocket"
 )
 
 const (
-	// Socket buffers are fixed because the kernel otherwise grows them to several megabytes for a slow
-	// browser, memory that counts against the container and hides the slowness from the game server.
+	// Socket buffers are fixed because the kernel otherwise grows them to several megabytes when one side
+	// is slow, memory that counts against the container and hides the slowness from the other side.
 	browserSendBuffer    = 64 << 10
+	browserReceiveBuffer = 32 << 10
 	backendReceiveBuffer = 64 << 10
+	backendSendBuffer    = 32 << 10
 	downChunk            = 32 << 10
 	upChunk              = 8 << 10
 )
@@ -46,17 +49,25 @@ type session struct {
 	timing  Timing
 	metrics *metrics
 	browser *websocket.Conn
+	socket  *browserSocket
 	backend *net.TCPConn
 
-	ended     chan ending
-	done      chan struct{}
-	seen      atomic.Int64
+	ended       chan ending
+	done        chan struct{}
+	browserGone chan struct{}
+	seen        atomic.Int64
+	// sendingUp is held during each write to the game server, sendingDown during each to the browser.
+	sendingUp   chan struct{}
+	sendingDown sync.Mutex
+	serverReset atomic.Bool
+
 	bytesUp   atomic.Int64
 	bytesDown atomic.Int64
 }
 
-func newSession(timing Timing, metrics *metrics) *session {
-	return &session{timing: timing, metrics: metrics, ended: make(chan ending, 1), done: make(chan struct{})}
+func newSession(timing Timing, metrics *metrics, socket *browserSocket) *session {
+	return &session{timing: timing, metrics: metrics, socket: socket, ended: make(chan ending, 1), done: make(chan struct{}),
+		browserGone: make(chan struct{}), sendingUp: make(chan struct{}, 1)}
 }
 
 func (s *session) run(stop context.Context, backend string, source netip.AddrPort) (ending, error) {
@@ -73,7 +84,10 @@ func (s *session) run(stop context.Context, backend string, source netip.AddrPor
 
 	s.heard()
 	var workers sync.WaitGroup
-	workers.Go(s.carryUp)
+	workers.Go(func() {
+		defer close(s.browserGone)
+		s.carryUp()
+	})
 	workers.Go(s.carryDown)
 	workers.Go(s.ping)
 
@@ -88,16 +102,27 @@ func (s *session) run(stop context.Context, backend string, source netip.AddrPor
 	// the whole socket at once could throw away the last bytes that the server has not read yet.
 	_ = s.backend.CloseWrite()
 	_ = s.backend.SetReadDeadline(time.Now().Add(s.timing.BackendLinger))
-	if result.code == 0 {
-		_ = s.browser.CloseNow()
-	} else {
-		_ = s.browser.Close(result.code, result.text)
-	}
+	s.farewell(stop, result)
 	close(s.done)
 	workers.Wait()
+	if s.socket.lingers.Load() {
+		s.socket.finish(stop, s.timing.BrowserWrite)
+	}
 	_, _ = io.Copy(io.Discard, s.backend)
 	_ = s.backend.Close()
 	return result, nil
+}
+
+func (s *session) farewell(stop context.Context, result ending) {
+	if result.code == 0 {
+		_ = s.browser.CloseNow()
+		return
+	}
+	if result == serverEnded || result == serverBroke {
+		s.socket.lingers.Store(true)
+		s.socket.waitForRoom(stop, s.browserGone, s.timing.BrowserWrite)
+	}
+	_ = s.browser.Close(result.code, result.text)
 }
 
 func (s *session) dial(stop context.Context, address string, source netip.AddrPort) error {
@@ -108,6 +133,7 @@ func (s *session) dial(stop context.Context, address string, source netip.AddrPo
 	}
 	s.backend = connection.(*net.TCPConn)
 	_ = s.backend.SetReadBuffer(backendReceiveBuffer)
+	_ = s.backend.SetWriteBuffer(backendSendBuffer)
 	_ = s.backend.SetWriteDeadline(time.Now().Add(s.timing.Dial))
 	destination := s.backend.RemoteAddr().(*net.TCPAddr).AddrPort()
 	if _, err = s.backend.Write(proxyHeader(source, destination)); err != nil {
@@ -162,12 +188,17 @@ func (s *session) carryUp() {
 }
 
 func (s *session) sendUp(data []byte) bool {
+	s.sendingUp <- struct{}{}
 	_ = s.backend.SetWriteDeadline(time.Now().Add(s.timing.BackendWrite))
 	n, err := s.backend.Write(data)
+	if errors.Is(err, syscall.ECONNRESET) {
+		s.serverReset.Store(true)
+	}
+	<-s.sendingUp
 	s.bytesUp.Add(int64(n))
 	s.metrics.bytesUp.Add(int64(n))
 	// Any other error means the server hung up. What it sent before that is still being carried down, and
-	// the end of that stream says whether it was a normal end.
+	// the end of that stream says whether it was a normal end, together with serverReset.
 	var netError net.Error
 	if errors.As(err, &netError) && netError.Timeout() {
 		s.end(serverStalled)
@@ -183,7 +214,11 @@ func (s *session) carryDown() {
 			return
 		}
 		if err == io.EOF {
-			s.end(serverEnded)
+			if s.wasReset() {
+				s.end(serverBroke)
+			} else {
+				s.end(serverEnded)
+			}
 			return
 		}
 		if err != nil {
@@ -193,7 +228,21 @@ func (s *session) carryDown() {
 	}
 }
 
+// wasReset: the kernel reports a broken connection only once. When a write got the report, the reader sees what
+// looks like a normal end.
+func (s *session) wasReset() bool {
+	select {
+	case s.sendingUp <- struct{}{}:
+		<-s.sendingUp
+	// Not a reset, that would have ended the write at once.
+	case <-time.After(100 * time.Millisecond):
+	}
+	return s.serverReset.Load()
+}
+
 func (s *session) sendDown(data []byte) bool {
+	s.sendingDown.Lock()
+	defer s.sendingDown.Unlock()
 	deadline, cancel := context.WithTimeout(context.Background(), s.timing.BrowserWrite)
 	defer cancel()
 	err := s.browser.Write(deadline, websocket.MessageBinary, data)
@@ -220,15 +269,29 @@ func (s *session) ping() {
 			return
 		case <-ticker.C:
 		}
-		// The result is not the verdict: a ping also fails while a large write to a slow browser is under way.
-		wait, cancel := context.WithTimeout(context.Background(), s.timing.Ping)
-		_ = s.browser.Ping(wait)
-		cancel()
+		s.sendPing()
 		if time.Since(time.Unix(0, s.seen.Load())) > s.timing.BrowserSilence {
 			s.end(browserIsSilent)
 			return
 		}
 	}
+}
+
+// sendPing waits for the answer. The library drops the connection when a ping is not taken within 5 s, so a browser
+// that is only slow gets none until it has caught up. How long it may stay slow is up to sendDown.
+func (s *session) sendPing() {
+	if !s.sendingDown.TryLock() {
+		return
+	}
+	release := sync.OnceFunc(s.sendingDown.Unlock)
+	defer release()
+	if !hasRoom(s.socket.TCPConn) {
+		return
+	}
+	s.socket.written.Store(&release)
+	wait, cancel := context.WithTimeout(context.Background(), s.timing.Ping)
+	defer cancel()
+	_ = s.browser.Ping(wait)
 }
 
 func browserEnding(err error) ending {

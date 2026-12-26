@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -25,6 +26,8 @@ const (
 	// The library waits up to 10 s for a browser to take and answer a close.
 	stopTimeout = 12 * time.Second
 )
+
+type socketKey struct{}
 
 type Gateway struct {
 	config  Config
@@ -76,17 +79,14 @@ func (g *Gateway) Run(ctx context.Context) error {
 }
 
 func (g *Gateway) serve(ctx context.Context, public, internal net.Listener) error {
-	publicServer := httpServer(g.Handler())
+	publicServer := g.httpServer(g.Handler())
 	publicServer.ConnContext = func(ctx context.Context, connection net.Conn) context.Context {
-		if tcp, ok := connection.(*net.TCPConn); ok {
-			_ = tcp.SetWriteBuffer(browserSendBuffer)
-		}
-		return ctx
+		return context.WithValue(ctx, socketKey{}, connection)
 	}
-	internalServer := httpServer(g.InternalHandler())
+	internalServer := g.httpServer(g.InternalHandler())
 
 	failed := make(chan error, 2)
-	go func() { failed <- publicServer.Serve(public) }()
+	go func() { failed <- publicServer.Serve(browserListener{public}) }()
 	go func() { failed <- internalServer.Serve(internal) }()
 
 	var failure error
@@ -104,9 +104,10 @@ func (g *Gateway) serve(ctx context.Context, public, internal net.Listener) erro
 	return failure
 }
 
-func httpServer(handler http.Handler) *http.Server {
+func (g *Gateway) httpServer(handler http.Handler) *http.Server {
 	return &http.Server{
 		Handler:           handler,
+		ErrorLog:          slog.NewLogLogger(g.log.Handler(), slog.LevelWarn),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
@@ -160,8 +161,11 @@ func (g *Gateway) InternalHandler() http.Handler {
 		_, _ = w.Write([]byte("ok\n"))
 	})
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, _ *http.Request) {
+		// writeTo holds the lock that every ending session needs, so it never waits for the reader.
+		var text bytes.Buffer
+		g.metrics.writeTo(&text)
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-		g.metrics.writeTo(w)
+		_, _ = text.WriteTo(w)
 	})
 	return mux
 }
@@ -190,7 +194,7 @@ func (g *Gateway) play(w http.ResponseWriter, r *http.Request) {
 	}
 	defer leave()
 
-	s := newSession(g.config.Timing, g.metrics)
+	s := newSession(g.config.Timing, g.metrics, r.Context().Value(socketKey{}).(*browserSocket))
 	var err error
 	if s.browser, err = accept(w, r, s.heard); err != nil {
 		return

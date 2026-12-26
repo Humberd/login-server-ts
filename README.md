@@ -93,6 +93,7 @@ The game server needs a port that takes connections only from the gateway and re
 The client asks for the subprotocol `binary` and sends only binary frames; a frame is a piece of the stream, not a packet. The gateway closes with 1000 when the game server ended the connection (everything it sent has arrived), 1001 when the gateway stops, 1003 after a text frame, 1008 when a limit refuses the player (the reason names it), 1011 when the connection to the game server broke and 1013 when the game server is not reachable. Players need an IPv4 address, because the game server stores nothing else.
 
 Stopping it takes up to 12 seconds, so give the container a stop timeout above that.
+
 ## Docker
 `docker pull opentibiabr/login-server:latest`<br><br>
 [![Automation](https://img.shields.io/docker/cloud/automated/opentibiabr/login-server)](https://hub.docker.com/r/opentibiabr/login-server)
