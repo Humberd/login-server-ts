@@ -72,8 +72,27 @@ You can also download our docker image and apply the environment variables to yo
 `go test ./...`
 
 **Build**  
-`RUN go build -o TARGET_NAME ./src/`
+`RUN go build -o TARGET_NAME ./src/`, the game gateway: `go build -o TARGET_NAME ./cmd/game-gateway`
 
+## Game gateway
+`cmd/game-gateway` is a second program with its own image (`docker/gateway.Dockerfile`). It lets a client that runs in a browser play: it carries the game's byte stream between a WebSocket at `/play/ws` and the game server. It has no database access.
+
+The game server needs a port that takes connections only from the gateway and requires a PROXY protocol v2 header, which carries the player's address. Never publish that port.
+
+|       NAME          |            HOW TO USE                |
+| :------------------ | :----------------------------------  |
+|`GATEWAY_BACKEND`    | `host:port of the game server's gateway port, required` |
+|`GATEWAY_ALLOWED_ORIGINS`| `csv of the websites that may connect, as https://example.com, required; any other gets 403` |
+|`GATEWAY_TRUSTED_PROXIES`| `csv of proxy IPs/CIDRs allowed to set X-Forwarded-For; without it every player behind a proxy has the proxy's address` |
+|`GATEWAY_LISTEN`     | `address of the WebSocket, default :8080` |
+|`GATEWAY_INTERNAL_LISTEN`| `address of /health and /metrics (Prometheus), default :9090; keep it private` |
+|`GATEWAY_MAX_OPEN`   | `open connections in total, default 500` |
+|`GATEWAY_MAX_OPEN_PER_IP`| `open connections of one address, default 8` |
+|`GATEWAY_MAX_NEW_PER_MINUTE_PER_IP`| `new connections of one address in a minute, default 30` |
+
+The client asks for the subprotocol `binary` and sends only binary frames; a frame is a piece of the stream, not a packet. The gateway closes with 1000 when the game server ended the connection (everything it sent has arrived), 1001 when the gateway stops, 1003 after a text frame, 1008 when a limit refuses the player (the reason names it), 1011 when the connection to the game server broke and 1013 when the game server is not reachable. Players need an IPv4 address, because the game server stores nothing else.
+
+Stopping it takes up to 12 seconds, so give the container a stop timeout above that.
 ## Docker
 `docker pull opentibiabr/login-server:latest`<br><br>
 [![Automation](https://img.shields.io/docker/cloud/automated/opentibiabr/login-server)](https://hub.docker.com/r/opentibiabr/login-server)
