@@ -63,6 +63,12 @@ jobs:
           cache-from: type=local,src=/tmp/.buildx-cache
           cache-to: type=local,dest=/tmp/.buildx-cache-new
 
+      - name: Build the game gateway
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: docker/build-push-action@bcafcacb16a39f128d818304e6c9c0c18556b85f # v7
+        with:
+          file: docker/gateway.Dockerfile
+
       - name: Build and push
         id: docker_build
         if: ${{ github.event_name == 'push' }}
