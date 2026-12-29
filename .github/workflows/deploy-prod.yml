@@ -2,7 +2,8 @@
 # Builds the login server or the browser gateway and pushes it to the prod-infra registry,
 # for apps/ots-dungeons. Manual, like canary-ts's: deploying is a separate step (npm run
 # deploy:ots-dungeons in prod-infra) either way. One image at a time: a new gateway
-# disconnects everybody who plays in the browser.
+# disconnects everybody who plays in the browser. The Go tests come first: a commit that
+# fails them gets no image.
 #
 # Repository secrets: REGISTRY_USER, REGISTRY_PASSWORD (prod-infra vault,
 # infra.registry.*).
@@ -29,8 +30,13 @@ env:
   IMAGE_NAME: ots-dungeons-${{ inputs.image }}
 
 jobs:
+  tests:
+    name: Tests
+    uses: ./.github/workflows/tests-golang.yml
+
   build-and-push:
     name: Build and push
+    needs: tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -62,5 +68,8 @@ jobs:
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.date.outputs.tag }}
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: type=gha
           cache-to: type=gha,mode=max,ignore-error=true
