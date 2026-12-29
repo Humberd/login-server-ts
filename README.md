@@ -80,10 +80,10 @@ Without that right or the table nobody is logged in this way, and the log says s
 `go test ./...`; with `LOGIN_TEST_DSN` set to an empty MariaDB database the conditions of a website session are tried on it too.
 
 **Build**  
-`RUN go build -o TARGET_NAME ./src/`, the game gateway: `go build -o TARGET_NAME ./cmd/game-gateway`
+`RUN go build -o TARGET_NAME ./src/`, the browser gateway: `go build -o TARGET_NAME ./cmd/browser-gateway`
 
-## Game gateway
-`cmd/game-gateway` is a second program with its own image (`docker/gateway.Dockerfile`). It lets a client that runs in a browser play: it carries the game's byte stream between a WebSocket at `/play/ws` and the game server. It has no database access.
+## Browser gateway
+`cmd/browser-gateway` is a second program with its own image (`docker/gateway.Dockerfile`). It lets a client that runs in a browser play: it carries the game's byte stream between a WebSocket at `/play/ws` and the game server. It has no database access.
 
 The game server needs a port that takes connections only from the gateway and requires a PROXY protocol v2 header, which carries the player's address. Never publish that port.
 

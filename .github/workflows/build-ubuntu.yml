@@ -25,8 +25,8 @@ jobs:
       - name: Build Login Server
         run: go build -o login-server ./src/
 
-      - name: Build Game Gateway
-        run: go build -o game-gateway ./cmd/game-gateway
+      - name: Build Browser Gateway
+        run: go build -o browser-gateway ./cmd/browser-gateway
 
       - name: Smoke test Login Server
         shell: pwsh

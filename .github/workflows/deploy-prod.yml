@@ -1,5 +1,5 @@
 ---
-# Builds the login server or the game gateway and pushes it to the prod-infra registry,
+# Builds the login server or the browser gateway and pushes it to the prod-infra registry,
 # for apps/ots-dungeons. Manual, like canary-ts's: deploying is a separate step (npm run
 # deploy:ots-dungeons in prod-infra) either way. One image at a time: a new gateway
 # disconnects everybody who plays in the browser.
@@ -14,7 +14,7 @@ on:
       image:
         description: What to build and push
         type: choice
-        options: [login-server, game-gateway]
+        options: [login-server, browser-gateway]
         default: login-server
 
 concurrency:
@@ -56,7 +56,7 @@ jobs:
         uses: docker/build-push-action@bcafcacb16a39f128d818304e6c9c0c18556b85f # v7
         with:
           context: .
-          file: ${{ inputs.image == 'game-gateway' && 'docker/gateway.Dockerfile' || 'docker/Dockerfile' }}
+          file: ${{ inputs.image == 'browser-gateway' && 'docker/gateway.Dockerfile' || 'docker/Dockerfile' }}
           push: true
           tags: |
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
