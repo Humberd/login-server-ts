@@ -326,3 +326,26 @@ func TestGetLoginFreePremium(t *testing.T) {
 		})
 	}
 }
+
+func TestGetLoginWebSessionOrigin(t *testing.T) {
+	for value, want := range map[string]string{
+		"":                            "",
+		" https://play.example.com ":  "https://play.example.com",
+		"http://localhost:4300":       "http://localhost:4300",
+		"https://play.example.com/":   "",
+		"https://play.example.com/x":  "",
+		"https://Play.example.com":    "",
+		"https://a@play.example.com":  "",
+		"play.example.com":            "",
+		"null":                        "",
+		"*":                           "",
+		"https://a.example,https://b": "",
+	} {
+		t.Run(value, func(t *testing.T) {
+			t.Setenv(EnvLoginWebSessionOriginKey, value)
+			origin, err := GetLoginWebSessionOrigin()
+			assert.Equal(t, want, origin)
+			assert.Equal(t, want == "" && value != "", err != nil)
+		})
+	}
+}

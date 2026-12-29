@@ -30,6 +30,7 @@ type Api struct {
 	ServerPath        string
 	CorePath          string
 	LuaConfigManager  *configs.LuaConfigManager
+	WebSessionOrigin  string
 }
 
 func Initialize(gConfigs configs.GlobalConfigs, db *sql.DB) *Api {
@@ -59,6 +60,7 @@ func Initialize(gConfigs configs.GlobalConfigs, db *sql.DB) *Api {
 	// Ahead of the access log so a flood is not written line by line; the limiter logs a per-minute count instead.
 	_api.Router.Use(ipLimiter.Limit())
 	_api.Router.Use(logger.LogRequest())
+	_api.Router.Use(_api.takeCookies)
 	_api.Router.Use(gin.Recovery())
 	_api.ServerPath = strings.TrimSpace(configs.GetEnvStr("SERVER_PATH", ""))
 	if _api.ServerPath != "" {
@@ -85,6 +87,7 @@ func Initialize(gConfigs configs.GlobalConfigs, db *sql.DB) *Api {
 		}
 	}
 
+	_api.initializeWebSessions()
 	_api.initializeRoutes()
 
 	/* Generate HTTP/GRPC reverse proxy */

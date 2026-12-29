@@ -15,6 +15,7 @@ const (
 	// New codes should use the next free value in the matching range.
 	CodeInvalidCredentials        = 3
 	CodeTooManyLoginAttempts      = 4
+	CodeNoWebSession              = 21
 	CodeDatabaseUnavailable       = 2001
 	CodeAccountDataUnavailable    = 2002
 	CodeCharacterListLoadFailed   = 2003
@@ -28,6 +29,7 @@ const (
 )
 
 const invalidCredentialsMessage = "Account email or password is not correct."
+const noWebSessionMessage = "No website session"
 const loginServiceBusyMessage = "The login server is busy. Please try again in a moment."
 
 type PublicError struct {
@@ -69,6 +71,11 @@ func MessageWithHint(err *PublicError) string {
 
 func InvalidCredentials() *PublicError {
 	return New(CodeInvalidCredentials, "INVALID_CREDENTIALS", invalidCredentialsMessage, nil)
+}
+
+// The client in the browser answers it with its login form and shows no error.
+func NoWebSession() *PublicError {
+	return New(CodeNoWebSession, "NO_WEB_SESSION", noWebSessionMessage, nil)
 }
 
 func TooManyLoginAttempts(wait time.Duration) *PublicError {

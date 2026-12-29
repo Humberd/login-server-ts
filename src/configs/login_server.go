@@ -2,6 +2,7 @@ package configs
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ const EnvLoginHttpPortKey = "LOGIN_HTTP_PORT"
 const EnvLoginGrpcPortKey = "LOGIN_GRPC_PORT"
 const EnvLoginGrpcIpKey = "LOGIN_GRPC_IP"
 const EnvLoginFreePremiumKey = "LOGIN_FREE_PREMIUM"
+const EnvLoginWebSessionOriginKey = "LOGIN_WEB_SESSION_ORIGIN"
 
 const EnvRateLimiterBurstKey = "RATE_LIMITER_BURST"
 const EnvRateLimiterRateKey = "RATE_LIMITER_RATE"
@@ -73,6 +75,21 @@ func GetLoginFreePremium() bool {
 	}
 	manager, err := loadServerConfig(serverPath)
 	return err == nil && manager.GetBool("freePremium")
+}
+
+// GetLoginWebSessionOrigin is the origin of the page the client in the browser runs on, whose players may log in with
+// their session of the website. Empty turns that off, and so does a value no browser would send as an origin.
+func GetLoginWebSessionOrigin() (string, error) {
+	origin := strings.TrimSpace(GetEnvStr(EnvLoginWebSessionOriginKey, ""))
+	if origin == "" {
+		return "", nil
+	}
+	address, err := url.Parse(origin)
+	if err != nil || (address.Scheme != "http" && address.Scheme != "https") || address.Host == "" ||
+		origin != strings.ToLower(address.Scheme+"://"+address.Host) {
+		return "", fmt.Errorf("%s is not an origin like https://example.com: %q", EnvLoginWebSessionOriginKey, origin)
+	}
+	return origin, nil
 }
 
 func (httpLoginConfigs *HttpLoginConfigs) Format() string {

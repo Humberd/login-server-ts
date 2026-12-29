@@ -53,6 +53,7 @@ You can also download our docker image and apply the environment variables to yo
 |`RATE_LIMITER_BURST` | `rate limiter same request burst`    |
 |`RATE_LIMITER_RATE`  | `rate limit request per sec per user`|
 |`LOGIN_TRUSTED_PROXIES`| `csv of proxy IPs/CIDRs allowed to set X-Forwarded-For; set it behind a reverse proxy, or every client shares the proxy's address` |
+|`LOGIN_WEB_SESSION_ORIGIN`| `origin of the page with the client for the browser, as https://play.example.com: its players log in with their session of the website, see Website session; unset is off` |
 |`SERVER_IP`          | `game server IP address`             |
 |`SERVER_LOCATION`    | `game server location`               |
 |`SERVER_NAME`        | `game server name; the official client sends this exact value plus newline before the first world-login packet` |
@@ -68,8 +69,15 @@ You can also download our docker image and apply the environment variables to yo
 **Failed logins**  
 10 failed logins in 15 minutes for one account (or unknown login) from one source lock that pair for the rest of the 15 minutes (`TOO_MANY_LOGIN_ATTEMPTS`, code 4). The source is the client IP, or its /64 for IPv6, so someone guessing a password locks only themselves; the owner still logs in from their own address. A successful login clears its pair.
 
+**Website session**  
+A login with an empty email and an empty password asks for the session of the website (ots-web) instead. The browser sends the website's cookie along, `__Host-ots_session`, or `ots_session` when the origin is http. It counts only when the `Origin` of the request is `LOGIN_WEB_SESSION_ORIGIN`, `authType` is `session` (without `SERVER_PATH` the login server cannot read it and takes it as `session`), and the row in `web_sessions` has not expired and was made with the password the account has now. Everything else gets error code 21, "No website session". Only the HTTP side offers this, gRPC does not. The database user needs one right more:
+
+`GRANT SELECT (token_hash, account_id, expires_at, password_digest) ON web_sessions TO ...`
+
+Without that right or the table nobody is logged in this way, and the log says so once.
+
 **Tests**  
-`go test ./...`
+`go test ./...`; with `LOGIN_TEST_DSN` set to an empty MariaDB database the conditions of a website session are tried on it too.
 
 **Build**  
 `RUN go build -o TARGET_NAME ./src/`, the game gateway: `go build -o TARGET_NAME ./cmd/game-gateway`

@@ -84,6 +84,10 @@ func (_api *Api) login(c *gin.Context) {
 	case "boostedcreature":
 		database.HandleBoostedCreature(c, _api.DB, &_api.BoostedCreatureID)
 	case "login":
+		if payload.Email == "" && payload.Password == "" {
+			_api.loginWithWebSession(c)
+			return
+		}
 		if _api.GrpcConnection == nil {
 			writePublicError(c, serviceerrors.LoginService(
 				serviceerrors.CodeLoginServiceUnavailable,

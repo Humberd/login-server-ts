@@ -2,6 +2,7 @@ package grpc_login_server
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net"
@@ -31,21 +32,25 @@ func (ls *GrpcServer) Login(ctx context.Context, in *login_proto_messages.LoginR
 	if err != nil {
 		return buildLoginErrorResponse(err, false), nil
 	}
+	return answerLogin(ctx, ls.DB, acc), nil
+}
 
+// What a player gets once it is known which account is theirs.
+func answerLogin(ctx context.Context, db *sql.DB, acc *database.Account) *login_proto_messages.LoginResponse {
 	if err := configs.ValidateGameServerName(configs.GetGameServerConfigs()); err != nil {
 		logger.Error(err)
 		configErr := toConfigurationError(err)
-		return buildConfigurationErrorResponse(configErr, acc.IsAdmin()), nil
+		return buildConfigurationErrorResponse(configErr, acc.IsAdmin())
 	}
 
-	characters, err := database.LoadPlayers(ls.DB, acc)
+	characters, err := database.LoadPlayers(db, acc)
 	if err != nil {
-		return buildLoginErrorResponse(err, acc.IsAdmin()), nil
+		return buildLoginErrorResponse(err, acc.IsAdmin())
 	}
 
-	sessionKey, err := acc.CreateSession(ctx, ls.DB)
+	sessionKey, err := acc.CreateSession(ctx, db)
 	if err != nil {
-		return buildLoginErrorResponse(err, acc.IsAdmin()), nil
+		return buildLoginErrorResponse(err, acc.IsAdmin())
 	}
 
 	res := login_proto_messages.LoginResponse{
@@ -61,7 +66,7 @@ func (ls *GrpcServer) Login(ctx context.Context, in *login_proto_messages.LoginR
 		"1": "login",
 	}).Debug("processed")
 
-	return &res, nil
+	return &res
 }
 
 // Only the local HTTP half may name the client; a remote gRPC caller is keyed by its own address.
